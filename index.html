@@ -58,23 +58,6 @@
             gap: 16px;
             margin-bottom: 20px;
         }
-        .global-search {
-            background: white;
-            border-radius: 40px;
-            padding: 8px 20px;
-            border: 1px solid #cbd5e1;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex: 2;
-        }
-        .global-search input {
-            border: none;
-            padding: 10px;
-            font-size: 1rem;
-            width: 100%;
-            outline: none;
-        }
         .limite-estoque {
             background: white;
             border-radius: 40px;
@@ -505,7 +488,6 @@
     </div>
 
     <div class="topo">
-        <div class="global-search">🔍 <input type="text" id="globalSearch" placeholder="Pesquisar na aba ativa..."></div>
         <div class="limite-estoque"><label>⚠️ Estoque baixo:</label><input type="number" id="limiteEstoque" value="10" step="1" min="0"></div>
     </div>
 
@@ -601,7 +583,6 @@
                 <span class="vinculo-local-label">📍 Local atual:</span>
                 <span id="localAtualTexto" class="vinculo-local-valor">— não definido —</span>
             </div>
-            <button id="btnTrocarLocal" class="btn-acao">🔄 Trocar Local</button>
         </div>
 
         <div class="vinculo-manual">
@@ -677,6 +658,18 @@
     </div>
 </div>
 
+<!-- Modal Vincular código novo -->
+<div id="modalProduto" class="modal">
+    <div class="modal-conteudo" style="width:min(92vw, 480px); text-align:left;">
+        <h3>Código não reconhecido</h3>
+        <p id="codigoNovoModal" style="font-family:monospace; margin:6px 0 10px; word-break:break-all;"></p>
+        <input type="text" id="buscaProdutoModal" placeholder="Busque por nome ou COD" style="width:100%; padding:10px; border:1.5px solid #cbd5e1; border-radius:10px;">
+        <div id="listaProdutoModal" style="max-height:40vh; overflow-y:auto;"></div>
+        <button id="btnSemVinculo">Registrar sem vínculo</button>
+        <button id="btnCancelarProduto" style="background:#e2e8f0; color:#0f172a;">Cancelar</button>
+    </div>
+</div>
+
 <!-- Modal Editar Local -->
 <div id="modalLocal" class="modal">
     <div class="modal-conteudo" style="width:min(92vw, 420px); text-align:left;">
@@ -712,6 +705,7 @@
     const URL_ATUALIZADA = `https://opensheet.elk.sh/${SHEET_ID}/${SHEET_ATUALIZADA}`;
     const URL_REFERENCIA = `https://opensheet.elk.sh/${SHEET_ID}/${SHEET_REFERENCIA}`;
     const URL_VINCULACAO = `https://opensheet.elk.sh/${SHEET_ID}/${SHEET_VINCULACAO}`;
+    const URL_CODIGOS    = `https://opensheet.elk.sh/${SHEET_ID}/CodigosBarras`;
     const URL_LOCAIS     = `https://opensheet.elk.sh/${SHEET_ID}/${SHEET_LOCAIS}`;
 
     let dadosCodBalanca = [];
@@ -757,7 +751,6 @@
         vinculacao: document.getElementById('aba-vinculacao'),
         locais: document.getElementById('aba-locais')
     };
-    const globalSearch = document.getElementById('globalSearch');
     const limiteEstoqueInput = document.getElementById('limiteEstoque');
 
     // ==================== FUNÇÕES AUXILIARES ====================
@@ -786,22 +779,18 @@
             let valA = a[coluna] !== undefined ? a[coluna] : '';
             let valB = b[coluna] !== undefined ? b[coluna] : '';
 
-            if (valA instanceof Date && valB instanceof Date) {
-                return direcao === 'asc' ? valA - valB : valB - valA;
-            }
-
-            const numA = typeof valA === 'number' ? valA : normalizarNumero(valA);
-            const numB = typeof valB === 'number' ? valB : normalizarNumero(valB);
-            const isNumA = !isNaN(numA) && isFinite(numA);
-            const isNumB = !isNaN(numB) && isFinite(numB);
-
-            if (isNumA && isNumB) {
-                return direcao === 'asc' ? numA - numB : numB - numA;
-            } else {
-                valA = valA.toString().toLowerCase();
-                valB = valB.toString().toLowerCase();
-                return direcao === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
-            }
+            const chave = v => {
+                if (typeof v === 'number') return v;
+                const t = v.toString().trim();
+                if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(t)) return parseDataBrasil(t).getTime();
+                if (/^-?[\d.]+(,\d+)?$/.test(t)) return normalizarNumero(t);
+                return t.toLowerCase();
+            };
+            const x = chave(valA), y = chave(valB);
+            const r = (typeof x === 'number' && typeof y === 'number')
+                ? x - y
+                : String(x).localeCompare(String(y), 'pt-BR', { numeric: true });
+            return direcao === 'asc' ? r : -r;
         });
     }
 
@@ -888,12 +877,6 @@
         }
     }
 
-    async function carregarAnalise() {
-        if (dadosEstoque.length === 0) await carregarEstoque();
-        document.getElementById('statusAnalise').style.display = 'none';
-        aplicarFiltroAnalise();
-    }
-
     // ==================== NORMALIZAÇÃO DE CÓDIGOS ====================
     function obterCodigoInterno(codigo) {
         if (!codigo) return null;
@@ -904,6 +887,8 @@
         if (!ref) ref = mapaReferenciaCOD.get(raw) || mapaReferenciaCOD.get(semZero);
 
         if (ref && ref.COD) return ref.COD.toString().replace(/^0+/, '');
+        const aprendido = mapaCodigos.get(raw);
+        if (aprendido) return aprendido.replace(/^0+/, '');
         return semZero;
     }
 
@@ -947,7 +932,7 @@
     function renderizarCodBalanca() {
         const { dadosFiltrados, paginaAtual, totalPaginas } = paginacao.codbalanca;
         const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
-        const ordenados = ordenarDados(dadosFiltrados.slice(inicio, inicio+ITENS_POR_PAGINA), ordenacao.codbalanca.coluna, ordenacao.codbalanca.direcao);
+        const ordenados = ordenarDados(dadosFiltrados, ordenacao.codbalanca.coluna, ordenacao.codbalanca.direcao).slice(inicio, inicio + ITENS_POR_PAGINA);
         const conteudoDiv = document.getElementById('conteudoCodBalanca');
         if (!ordenados.length) {
             conteudoDiv.innerHTML = '<div class="vazio">Nenhum item.</div>';
@@ -1022,11 +1007,8 @@
     function renderizarEstoque() {
         const { dadosFiltrados, paginaAtual, totalPaginas } = paginacao.estoque;
         const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
-        const ordenados = ordenarDados(
-            dadosFiltrados.slice(inicio, inicio + ITENS_POR_PAGINA),
-            ordenacao.estoque.coluna,
-            ordenacao.estoque.direcao
-        );
+        const ordenados = ordenarDados(dadosFiltrados, ordenacao.estoque.coluna, ordenacao.estoque.direcao)
+            .slice(inicio, inicio + ITENS_POR_PAGINA);
         const conteudoDiv = document.getElementById('conteudoEstoque');
 
         if (!ordenados.length) {
@@ -1263,7 +1245,7 @@
     function renderizarAnalise() {
         const { dadosFiltrados, paginaAtual, totalPaginas } = paginacao.analise;
         const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
-        const ordenados = ordenarDados(dadosFiltrados.slice(inicio, inicio+ITENS_POR_PAGINA), ordenacao.analise.coluna, ordenacao.analise.direcao);
+        const ordenados = ordenarDados(dadosFiltrados, ordenacao.analise.coluna, ordenacao.analise.direcao).slice(inicio, inicio + ITENS_POR_PAGINA);
         const conteudoDiv = document.getElementById('conteudoAnalise');
         if (!ordenados.length) {
             conteudoDiv.innerHTML = '<div class="vazio">Nenhum item.</div>';
@@ -1383,9 +1365,11 @@
         const hoje = new Date();
         hoje.setHours(0, 0, 0, 0);
 
-        const fonte = (dadosVinculacaoSheet && dadosVinculacaoSheet.length)
-            ? dadosVinculacaoSheet
-            : vinculacaoFila;
+        // planilha + leituras deste aparelho ainda não enviadas
+        const fonte = [
+            ...dadosVinculacaoSheet,
+            ...vinculacaoFila.filter(r => r.status === 'pendente')
+        ];
 
         fonte.forEach(v => {
             const chave = chaveVinculo(v);
@@ -1562,7 +1546,8 @@
     function renderizarValidade() {
         const { dadosFiltrados, paginaAtual, totalPaginas } = paginacao.validade;
         const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
-        const ordenados = dadosFiltrados.slice(inicio, inicio + ITENS_POR_PAGINA);
+        const ordenados = ordenarDados(dadosFiltrados, ordenacao.validade.coluna, ordenacao.validade.direcao)
+            .slice(inicio, inicio + ITENS_POR_PAGINA);
         const conteudoDiv = document.getElementById('conteudoValidade');
 
         if (!ordenados.length) {
@@ -1703,6 +1688,7 @@
     document.getElementById('btnVisaoAnalise').addEventListener('click', () => alternarVisao('analise'));
     document.getElementById('btnVisaoValidade').addEventListener('click', () => alternarVisao('validade'));
 
+    limiteEstoqueInput.addEventListener('input', renderizarEstoque);
     document.getElementById('buscaCodBalanca').addEventListener('input', aplicarFiltroCodBalanca);
     document.getElementById('buscaEstoque').addEventListener('input', aplicarFiltroEstoque);
     document.getElementById('buscaEstoqueFornecedor').addEventListener('input', aplicarFiltroEstoque);
@@ -1749,34 +1735,6 @@
         }
     });
 
-    globalSearch.addEventListener('input', (e) => {
-        const termo = e.target.value.trim().toLowerCase();
-        let abaAtiva = null;
-        for (const [id, el] of Object.entries(conteudos)) {
-            if (el.classList.contains('ativo')) { abaAtiva = id; break; }
-        }
-        if (abaAtiva === 'codbalanca') {
-            document.getElementById('buscaCodBalanca').value = termo;
-            aplicarFiltroCodBalanca();
-        } else if (abaAtiva === 'estoquevirtual') {
-            document.getElementById('buscaEstoque').value = termo;
-            document.getElementById('buscaEstoqueFornecedor').value = '';
-            aplicarFiltroEstoque();
-        } else if (abaAtiva === 'analise') {
-            document.getElementById('buscaAnalise').value = termo;
-            document.getElementById('buscaAnaliseFornecedor').value = '';
-            aplicarFiltroAnalise();
-        } else if (abaAtiva === 'validade') {
-            document.getElementById('buscaValidade').value = termo;
-            document.getElementById('buscaValidadeFornecedor').value = '';
-            document.getElementById('buscaValidadeLocal').value = '';
-            aplicarFiltroValidade();
-        } else if (abaAtiva === 'locais') {
-            document.getElementById('buscaLocais').value = termo;
-            aplicarFiltroLocais();
-        }
-    });
-
     function trocarAba(abaId) {
         for (const [id, el] of Object.entries(conteudos)) {
             el.classList.toggle('ativo', id === abaId);
@@ -1811,7 +1769,7 @@
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwuHlcFsM-21QIfXDZCJAJnWzSZC1BYlpDhd_apzNc68kbhrR7I6oWELD8XmQnPjnAa/exec';
     const TOKEN_VINC = 'teste000';
 
-    const dbPromise = idb.openDB('gestao-setor', 2, {
+    const dbPromise = idb.openDB('gestao-setor', 3, {
         upgrade(db) {
             if (!db.objectStoreNames.contains('vinculacoes')) {
                 const s = db.createObjectStore('vinculacoes', { keyPath: 'id', autoIncrement: true });
@@ -1821,6 +1779,9 @@
             }
             if (!db.objectStoreNames.contains('config')) {
                 db.createObjectStore('config', { keyPath: 'chave' });
+            }
+            if (!db.objectStoreNames.contains('codigos')) {
+                db.createObjectStore('codigos', { keyPath: 'codigoLido' });
             }
             if (!db.objectStoreNames.contains('locais')) {
                 db.createObjectStore('locais', { keyPath: 'codigo' });
@@ -1840,8 +1801,7 @@
     const dbLocais = {
         async getAll()        { return (await dbPromise).getAll('locais'); },
         async get(codigo)     { return (await dbPromise).get('locais', codigo); },
-        async put(rec)        { return (await dbPromise).put('locais', rec); },
-        async del(codigo)     { return (await dbPromise).delete('locais', codigo); }
+        async put(rec)        { return (await dbPromise).put('locais', rec); }
     };
 
     let scannerInstance = null;
@@ -1850,25 +1810,20 @@
     let localVinculoAtual = '';
 
     let ultimaLeitura = 0;
-    let ultimoCodigo = '';
     const COOLDOWN_MS = 1800;
 
     // ==================== REFERENCIA ====================
-    function buscarReferencia(codigo) {
-        if (!codigo) return null;
-        const raw = codigo.toString().trim();
-        const semZero = raw.replace(/^0+/, '');
-        return mapaReferenciaSKU.get(raw)
-            || mapaReferenciaSKU.get(semZero)
-            || mapaReferenciaCOD.get(raw)
-            || mapaReferenciaCOD.get(semZero)
-            || null;
-    }
-
     function enriquecerCodigo(codigo) {
         if (!codigo) return { produto: '', codigoInterno: '', sku: '' };
         const raw = codigo.toString().trim();
         const semZero = raw.replace(/^0+/, '');
+
+        // código já ensinado tem prioridade
+        const aprendido = mapaCodigos.get(raw);
+        if (aprendido && aprendido !== raw) {
+            const info = enriquecerCodigo(aprendido);
+            return { ...info, codigoInterno: info.codigoInterno || aprendido };
+        }
 
         const ref = mapaReferenciaSKU.get(raw)
             || mapaReferenciaSKU.get(semZero)
@@ -1881,6 +1836,12 @@
                 codigoInterno: (ref.COD || '').toString(),
                 sku: (ref.SKU || '').toString()
             };
+        }
+
+        // QR gerado pelo próprio app: código + "0001"
+        if (semZero.length > 4 && semZero.endsWith('0001')) {
+            const base = enriquecerCodigo(semZero.slice(0, -4));
+            if (base.produto) return base;
         }
 
         if (dadosEstoque && dadosEstoque.length) {
@@ -1985,7 +1946,16 @@
     }
 
     async function adicionarProdutoVinculo(codigo) {
-        const info = enriquecerCodigo(codigo);
+        codigo = codigo.trim();
+        let info = enriquecerCodigo(codigo);
+        if (!info.produto && !info.codigoInterno) {
+            const cod = await perguntarProduto(codigo);
+            if (cod === null) return false;
+            if (cod) {
+                await aprenderCodigo(codigo, cod);
+                info = enriquecerCodigo(codigo);
+            }
+        }
         const registro = {
             local: localVinculoAtual,
             codigo: codigo.trim(),
@@ -2001,9 +1971,111 @@
         vinculacaoFila.push(registro);
         renderizarVinculacao();
         setTimeout(() => {
+            if (scannerInstance) return;
             const inputs = document.querySelectorAll('.vinculo-tabela input[type="date"]');
             if (inputs.length) inputs[0].focus();
         }, 80);
+        return true;
+    }
+
+    // ==================== CÓDIGOS APRENDIDOS ====================
+    const mapaCodigos = new Map();   // código lido → COD interno
+    let escolhendoProduto = false;
+
+    async function carregarCodigos() {
+        try {
+            const resp = await fetch(URL_CODIGOS);
+            if (resp.ok) {
+                (await resp.json()).forEach(l => {
+                    if (l.CodigoLido && l.COD) mapaCodigos.set(l.CodigoLido.toString().trim(), l.COD.toString().trim());
+                });
+            }
+        } catch (e) { console.warn('CodigosBarras indisponível:', e.message); }
+        try {
+            // cópia do aparelho: funciona offline; pendentes valem sobre a planilha
+            (await (await dbPromise).getAll('codigos')).forEach(c => {
+                if (c.pendente || !mapaCodigos.has(c.codigoLido)) mapaCodigos.set(c.codigoLido, c.cod);
+            });
+        } catch (e) { console.warn('Códigos locais indisponíveis:', e); }
+    }
+
+    async function aprenderCodigo(codigoLido, cod) {
+        mapaCodigos.set(codigoLido, cod);
+        await (await dbPromise).put('codigos', { codigoLido, cod, pendente: true });
+
+        // corrige leituras pendentes do mesmo código
+        const info = enriquecerCodigo(codigoLido);
+        for (const r of vinculacaoFila) {
+            if (r.status !== 'pendente' || r.codigo !== codigoLido) continue;
+            Object.assign(r, { codigoInterno: info.codigoInterno, sku: info.sku, produto: info.produto });
+            await db.put(r);
+        }
+        sincronizarCodigos();
+    }
+
+    async function sincronizarCodigos() {
+        if (!navigator.onLine) return;
+        try {
+            const banco = await dbPromise;
+            const pendentes = (await banco.getAll('codigos')).filter(c => c.pendente);
+            if (!pendentes.length) return;
+            const resp = await fetch(APPS_SCRIPT_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ token: TOKEN_VINC, tipo: 'codigos', codigos: pendentes })
+            });
+            const json = await resp.json();
+            // só confirma se o script publicado já conhece o tipo "codigos"
+            if (json.ok && json.tipo === 'codigos') {
+                for (const c of pendentes) await banco.put('codigos', { ...c, pendente: false });
+            }
+        } catch (e) { console.warn('Códigos ficam pendentes:', e.message); }
+    }
+
+    // Retorna o COD escolhido, '' para registrar sem vínculo, ou null para cancelar
+    function perguntarProduto(codigoLido) {
+        escolhendoProduto = true;
+        const modal = document.getElementById('modalProduto');
+        const busca = document.getElementById('buscaProdutoModal');
+        const lista = document.getElementById('listaProdutoModal');
+        document.getElementById('codigoNovoModal').textContent = codigoLido;
+
+        const produtos = new Map();
+        dadosEstoque.forEach(e => {
+            if (e.Codigo) produtos.set(e.Codigo.replace(/^0+/, ''), { cod: e.Codigo, nome: e.Nome || '' });
+        });
+        dadosReferencia.forEach(r => {
+            if (r.COD) produtos.set(r.COD.replace(/^0+/, ''), { cod: r.COD, nome: r.PRODUTO });
+        });
+
+        return new Promise(resolve => {
+            const fechar = valor => {
+                escolhendoProduto = false;
+                modal.classList.remove('ativo');
+                resolve(valor);
+            };
+            busca.value = '';
+            busca.oninput = () => {
+                const termos = busca.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+                lista.innerHTML = '';
+                if (!termos.length) return;
+                [...produtos.values()]
+                    .filter(p => termos.every(t => `${p.cod} ${p.nome}`.toLowerCase().includes(t)))
+                    .slice(0, 30)
+                    .forEach(p => {
+                        const item = document.createElement('button');
+                        item.textContent = `${p.cod} · ${p.nome}`;
+                        item.style.cssText = 'display:block; width:100%; margin-top:6px; text-align:left; border-radius:10px; background:#eff6ff; color:#0f172a;';
+                        item.onclick = () => fechar(p.cod);
+                        lista.appendChild(item);
+                    });
+            };
+            busca.oninput();
+            document.getElementById('btnSemVinculo').onclick = () => fechar('');
+            document.getElementById('btnCancelarProduto').onclick = () => fechar(null);
+            modal.classList.add('ativo');
+            busca.focus();
+        });
     }
 
     async function atualizarValidadeVinculo(id, valor) {
@@ -2129,7 +2201,6 @@
                 <div class="acoes">
                     <button class="btn-acao btn-editar-local" data-codigo="${l.codigo}">✏️ Editar</button>
                     <button class="btn-acao btn-alternar-local" data-codigo="${l.codigo}">${l.ativo ? '🚫 Desativar' : '✅ Ativar'}</button>
-                    <button class="btn-acao btn-excluir-local" data-codigo="${l.codigo}" style="color:#b91c1c;">🗑️ Excluir</button>
                 </div>
             </div>`;
         });
@@ -2147,16 +2218,6 @@
                 local.pendente = true;
                 local.atualizadoEm = new Date().toISOString();
                 await dbLocais.put(local);
-                atualizarMapaLocal();
-                aplicarFiltroLocais();
-            });
-        });
-        div.querySelectorAll('.btn-excluir-local').forEach(btn => {
-            btn.addEventListener('click', async () => {
-                const cod = btn.dataset.codigo;
-                if (!confirm(`Excluir o local "${cod}"?\n\n⚠️ Isso remove apenas do cadastro. As vinculações existentes continuam na sheet.`)) return;
-                await dbLocais.del(cod);
-                listaLocais = listaLocais.filter(l => l.codigo !== cod);
                 atualizarMapaLocal();
                 aplicarFiltroLocais();
             });
@@ -2294,13 +2355,12 @@
     }
 
     async function onScanSuccess(texto) {
+        if (escolhendoProduto) return;
         const agora = Date.now();
 
-        if (texto === ultimoCodigo && (agora - ultimaLeitura) < COOLDOWN_MS) return;
         if ((agora - ultimaLeitura) < COOLDOWN_MS) return;
 
         ultimaLeitura = agora;
-        ultimoCodigo = texto;
 
         if (navigator.vibrate) navigator.vibrate(80);
 
@@ -2309,9 +2369,11 @@
             await fecharScanner();
             setTimeout(() => abrirScanner('produto'), 300);
         } else {
-            await adicionarProdutoVinculo(texto);
+            if (texto.trim() === localVinculoAtual) return;
+            const adicionado = await adicionarProdutoVinculo(texto);
+            ultimaLeitura = Date.now();
             document.getElementById('statusScanner').innerText =
-                `✓ Adicionado: ${texto}. Aguarde…`;
+                adicionado ? `✓ Adicionado: ${texto}. Aguarde…` : 'Leitura cancelada.';
             setTimeout(() => {
                 const el = document.getElementById('statusScanner');
                 if (el) el.innerText =
@@ -2332,6 +2394,7 @@
 
     // ==================== SINCRONIZAÇÃO VINCULAÇÃO ====================
     async function sincronizarVinculacao() {
+        await sincronizarCodigos();
         const pendentes = vinculacaoFila.filter(r => r.status === 'pendente');
         if (!pendentes.length) { alert('Nada para sincronizar.'); return; }
 
@@ -2383,14 +2446,6 @@
         if (!localVinculoAtual) { alert('Defina um local primeiro (botão "Ler Local").'); return; }
         abrirScanner('produto');
     });
-    document.getElementById('btnTrocarLocal').addEventListener('click', async () => {
-        if (confirm('Trocar o local atual? Os itens já lidos ficam salvos.')) {
-            localVinculoAtual = '';
-            await db.setConfig('localAtual', '');
-            renderizarVinculacao();
-            abrirScanner('local');
-        }
-    });
     document.getElementById('btnSincronizar').addEventListener('click', sincronizarVinculacao);
     document.getElementById('btnLimparTudo').addEventListener('click', async () => {
         if (!confirm('Apagar da lista local os itens JÁ ENVIADOS? (Pendentes são mantidos.)')) return;
@@ -2440,26 +2495,30 @@
     });
 
     window.addEventListener('online', () => {
+        sincronizarCodigos();
         if (vinculacaoFila.some(r => r.status === 'pendente')) sincronizarVinculacao();
         if (listaLocais.some(l => l.pendente)) sincronizarLocais();
     });
 
     // ==================== INICIALIZAÇÃO ====================
-    Promise.all([
-        carregarAtualizada(),
-        carregarReferencia(),
-        carregarCodBalanca(),
-        carregarEstoque(),
-        carregarAnalise(),
-        carregarVinculacaoSheet(),
-        carregarLocaisDaSheet()
-    ]).then(() => {
-        console.log('Carregamento concluído');
-        carregarVinculacao().then(() => {
-            reconstruirMapaVinculacoes();
+    carregarVinculacao()
+        .catch(e => console.warn('Fila local indisponível:', e))
+        .then(() => Promise.all([
+            carregarAtualizada(),
+            carregarReferencia(),
+            carregarCodigos(),
+            carregarCodBalanca(),
+            carregarEstoque(),
+            carregarVinculacaoSheet(),
+            carregarLocaisDaSheet()
+        ]))
+        .then(() => {
+            document.getElementById('statusAnalise').style.display = 'none';
+            sincronizarCodigos();
+            renderizarEstoque();
+            aplicarFiltroAnalise();
             aplicarFiltroValidade();
         });
-    });
 
     // ==================== SERVICE WORKER ====================
     if ('serviceWorker' in navigator) {
