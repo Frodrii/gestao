@@ -1415,8 +1415,7 @@
 
     function obterVinculacoesDoProduto(codigo) {
         if (!codigo) return [];
-        const interno = obterCodigoInterno(codigo);
-        if (!interno) return [];
+        const interno = codigo.toString().trim().replace(/^0+/, '');
         return mapaVinculacoesPorCodigo.get(interno) || [];
     }
 
@@ -1457,7 +1456,9 @@
             }
 
             const bruto = v.CodigoInterno || v.SKU || v.Codigo || '';
-            const interno = obterCodigoInterno(bruto) || bruto;
+            const interno = v.CodigoInterno
+                ? v.CodigoInterno.replace(/^0+/, '')
+                : (obterCodigoInterno(bruto) || bruto);
             const produtoNome = v.Produto || obterNomeProduto(bruto) || '';
 
             return {
@@ -1821,8 +1822,14 @@
         // código já ensinado tem prioridade
         const aprendido = mapaCodigos.get(raw);
         if (aprendido && aprendido !== raw) {
-            const info = enriquecerCodigo(aprendido);
-            return { ...info, codigoInterno: info.codigoInterno || aprendido };
+            const s = aprendido.replace(/^0+/, '');
+            const ref = mapaReferenciaCOD.get(s);
+            const item = dadosEstoque.find(e => e.Codigo.replace(/^0+/, '') === s);
+            return {
+                produto: (ref && ref.PRODUTO) || (item && item.Nome) || '',
+                codigoInterno: aprendido,
+                sku: (ref && ref.SKU) || ''
+            };
         }
 
         const ref = mapaReferenciaSKU.get(raw)
@@ -1948,8 +1955,8 @@
     async function adicionarProdutoVinculo(codigo) {
         codigo = codigo.trim();
         let info = enriquecerCodigo(codigo);
-        if (!info.produto && !info.codigoInterno) {
-            const cod = await perguntarProduto(codigo);
+        if (!info.codigoInterno) {
+            const cod = await perguntarProduto(codigo, info.produto);
             if (cod === null) return false;
             if (cod) {
                 await aprenderCodigo(codigo, cod);
@@ -2033,12 +2040,12 @@
     }
 
     // Retorna o COD escolhido, '' para registrar sem vínculo, ou null para cancelar
-    function perguntarProduto(codigoLido) {
+    function perguntarProduto(codigoLido, nomeReferencia) {
         escolhendoProduto = true;
         const modal = document.getElementById('modalProduto');
         const busca = document.getElementById('buscaProdutoModal');
         const lista = document.getElementById('listaProdutoModal');
-        document.getElementById('codigoNovoModal').textContent = codigoLido;
+        document.getElementById('codigoNovoModal').textContent = nomeReferencia ? `${codigoLido} · ${nomeReferencia}` : codigoLido;
 
         const produtos = new Map();
         dadosEstoque.forEach(e => {
