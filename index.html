@@ -568,10 +568,10 @@
                 <button class="btn-acao filtro-status-val" data-status="atencao">Atenção (≤30d)</button>
                 <button class="btn-acao filtro-status-val" data-status="proximos">Próximos (≤90d)</button>
                 <button class="btn-acao filtro-status-val" data-status="ok">OK (&gt;90d)</button>
+                <button class="btn-acao filtro-status-val" data-status="semdata">Sem data</button>
                 <button id="btnAtualizarValidade" class="btn-acao">🔄 Atualizar da vinculação</button>
             </div>
         </div>
-        <div id="statusValidade" class="vazio" style="display:none;"></div>
         <div id="conteudoValidade"></div>
         <div id="paginacaoValidade" class="paginacao" style="display: none;"></div>
     </div>
@@ -716,6 +716,16 @@
     let mapaReferenciaCOD = new Map();
     let ultimaAtualizacao = new Date();
 
+    // Estado da vinculacao/locais (declarado cedo para evitar erro de TDZ)
+    const mapaCodigos = new Map();   // codigo lido -> COD interno
+    let escolhendoProduto = false;
+    let vinculacaoFila = [];
+    let localVinculoAtual = '';
+    let listaLocais = [];
+    let localEmEdicao = null;
+    let mapaLocalPorCodigo = new Map();
+    let mapaVinculacoesPorCodigo = new Map();
+
     let ordenacao = {
         codbalanca: { coluna: 'Balanca', direcao: 'asc' },
         estoque: { coluna: null, direcao: 'asc' },
@@ -754,6 +764,10 @@
     const limiteEstoqueInput = document.getElementById('limiteEstoque');
 
     // ==================== FUNÇÕES AUXILIARES ====================
+    function escaparHtml(valor) {
+        return String(valor ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
     function normalizarNumero(valor) {
         if (valor === undefined || valor === null || valor === '') return 0;
         if (typeof valor === 'number') return valor;
@@ -780,8 +794,10 @@
             let valB = b[coluna] !== undefined ? b[coluna] : '';
 
             const chave = v => {
+                if (v === null || v === undefined || v === '') return direcao === 'asc' ? Infinity : -Infinity;
                 if (typeof v === 'number') return v;
                 const t = v.toString().trim();
+                if (t === '') return direcao === 'asc' ? Infinity : -Infinity;
                 if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(t)) return parseDataBrasil(t).getTime();
                 if (/^-?[\d.]+(,\d+)?$/.test(t)) return normalizarNumero(t);
                 return t.toLowerCase();
@@ -841,6 +857,7 @@
             });
 
             console.log(`✓ REFERENCIA: ${dadosReferencia.length} itens`);
+            if (dadosVinculacaoSheet.length) reconstruirMapaVinculacoes();
         } catch (err) {
             console.warn('REFERENCIA indisponível:', err.message);
         }
@@ -952,7 +969,7 @@
                 html += `<tr>
                             <td class="codigo">${balanca}</td>
                             <td class="codigo">${i['Cod'] || ''}</td>
-                            <td>${i['Produto'] || ''}</td>
+                            <td>${escaparHtml(i['Produto'] || '')}</td>
                             <td><button class="btn-qr" data-valor="${balanca}">📷 QR</button></td>
                          </tr>`;
             }
@@ -965,7 +982,7 @@
                 html += `<div class="card-item">
                             <div class="card-linha"><span class="label">Balança:</span><span class="valor">${balanca}</span></div>
                             <div class="card-linha"><span class="label">Código:</span><span class="valor">${i['Cod'] || ''}</span></div>
-                            <div class="card-linha"><span class="label">Produto:</span><span class="valor">${i['Produto'] || ''}</span></div>
+                            <div class="card-linha"><span class="label">Produto:</span><span class="valor">${escaparHtml(i['Produto'] || '')}</span></div>
                             <button class="btn-qr" data-valor="${balanca}">📷 Gerar QR</button>
                          </div>`;
             }
@@ -1017,7 +1034,8 @@
             return;
         }
 
-        const limite = parseInt(limiteEstoqueInput.value) || 10;
+        const limiteRaw = parseInt(limiteEstoqueInput.value, 10);
+        const limite = isNaN(limiteRaw) ? 10 : limiteRaw;
 
         if (visao.estoque === 'tabela') {
             let html = `<div class="tabela-wrapper"><table id="tabela-estoque"><thead>`;
@@ -1041,12 +1059,12 @@
 
                 html += `<tr class="${classe}">
                     <td class="codigo">${i['Codigo'] || ''}</td>
-                    <td>${i['Nome'] || ''}</td>
+                    <td>${escaparHtml(i['Nome'] || '')}</td>
                     <td class="qtde">${estoque}</td>
-                    <td class="qtde">${i['Dias sem venda'] || ''}</td>
+                    <td class="qtde">${i['Dias sem venda'] ?? ''}</td>
                     <td>${i['Última venda'] || ''}</td>
                     <td>${i['Última Compra'] || ''}</td>
-                    <td>${i['Fornecedor'] || ''}</td>
+                    <td>${escaparHtml(i['Fornecedor'] || '')}</td>
                     <td>${locaisHTML}</td>
                     <td><button class="btn-qr" data-valor="${qrValor}">📷 QR</button></td>
                 </tr>`;
@@ -1069,12 +1087,12 @@
 
                 html += `<div class="card-item ${classe}">
                     <div class="card-linha"><span class="label">Código:</span><span class="valor">${i['Codigo'] || ''}</span></div>
-                    <div class="card-linha"><span class="label">Nome:</span><span class="valor">${i['Nome'] || ''}</span></div>
+                    <div class="card-linha"><span class="label">Nome:</span><span class="valor">${escaparHtml(i['Nome'] || '')}</span></div>
                     <div class="card-linha"><span class="label">Estoque:</span><span class="valor">${estoque}</span></div>
-                    <div class="card-linha"><span class="label">Dias sem venda:</span><span class="valor">${i['Dias sem venda'] || ''}</span></div>
+                    <div class="card-linha"><span class="label">Dias sem venda:</span><span class="valor">${i['Dias sem venda'] ?? ''}</span></div>
                     <div class="card-linha"><span class="label">Última venda:</span><span class="valor">${i['Última venda'] || ''}</span></div>
                     <div class="card-linha"><span class="label">Última Compra:</span><span class="valor">${i['Última Compra'] || ''}</span></div>
-                    <div class="card-linha"><span class="label">Fornecedor:</span><span class="valor">${i['Fornecedor'] || ''}</span></div>
+                    <div class="card-linha"><span class="label">Fornecedor:</span><span class="valor">${escaparHtml(i['Fornecedor'] || '')}</span></div>
                     <div class="card-linha"><span class="label">Locais vinculados:</span><span class="valor">${locaisHTML}</span></div>
                     <button class="btn-qr" data-valor="${qrValor}">📷 Gerar QR</button>
                 </div>`;
@@ -1358,7 +1376,6 @@
     }
 
     // ==================== MAPA DE VINCULAÇÕES ====================
-    let mapaVinculacoesPorCodigo = new Map();
 
     function reconstruirMapaVinculacoes() {
         mapaVinculacoesPorCodigo.clear();
@@ -1415,14 +1432,18 @@
 
     function obterVinculacoesDoProduto(codigo) {
         if (!codigo) return [];
-        const interno = codigo.toString().trim().replace(/^0+/, '');
-        return mapaVinculacoesPorCodigo.get(interno) || [];
+        const interno = obterCodigoInterno(codigo);
+        const chave = interno ? interno.toString().replace(/^0+/, '') : codigo.toString().trim().replace(/^0+/, '');
+        const direto = mapaVinculacoesPorCodigo.get(chave);
+        if (direto) return direto;
+        return mapaVinculacoesPorCodigo.get(codigo.toString().trim().replace(/^0+/, '')) || [];
     }
 
     function formatarLocalVinculo(v) {
         const local = v.local || '—';
         if (!v.validade) return `<span class="vinc-local">${local}</span> <small>(sem validade)</small>`;
         const d = v.diasRestantes;
+        if (d === null || d === undefined) return `<span class="vinc-local">${local}</span> <small>(sem validade)</small>`;
         let cor = '#10b981';
         if (d < 0)        cor = '#6b7280';
         else if (d <= 7)  cor = '#ef4444';
@@ -1675,9 +1696,22 @@
         });
     }
 
+    const botoesVisao = {
+        codbalanca: 'btnVisaoCodBalanca',
+        estoque: 'btnVisaoEstoque',
+        analise: 'btnVisaoAnalise',
+        validade: 'btnVisaoValidade'
+    };
+
+    function atualizarRotuloVisao(aba) {
+        const btn = document.getElementById(botoesVisao[aba]);
+        if (btn) btn.textContent = visao[aba] === 'cards' ? '📋 Ver como Tabela' : '🃏 Ver como Cards';
+    }
+
     function alternarVisao(aba) {
         visao[aba] = visao[aba] === 'tabela' ? 'cards' : 'tabela';
         localStorage.setItem(`visao_${aba}`, visao[aba]);
+        atualizarRotuloVisao(aba);
         if (aba === 'codbalanca') renderizarCodBalanca();
         else if (aba === 'estoque') renderizarEstoque();
         else if (aba === 'analise') renderizarAnalise();
@@ -1762,12 +1796,15 @@
     for (const aba of ['codbalanca', 'estoque', 'analise', 'validade']) {
         const saved = localStorage.getItem(`visao_${aba}`);
         if (saved === 'tabela' || saved === 'cards') visao[aba] = saved;
+        atualizarRotuloVisao(aba);
     }
 
     carregarPreferenciasAnalise();
 
     // ==================== ABA VÍNCULO LOCAL (IndexedDB) ====================
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwuHlcFsM-21QIfXDZCJAJnWzSZC1BYlpDhd_apzNc68kbhrR7I6oWELD8XmQnPjnAa/exec';
+    // ATENCAO: token visivel no codigo do cliente. Nao confie nele como segredo:
+    // a protecao real deve estar no Apps Script (validar origem/dados). Troque por um token forte.
     const TOKEN_VINC = 'teste000';
 
     const dbPromise = idb.openDB('gestao-setor', 3, {
@@ -1807,8 +1844,6 @@
 
     let scannerInstance = null;
     let modoScanner = null;
-    let vinculacaoFila = [];
-    let localVinculoAtual = '';
 
     let ultimaLeitura = 0;
     const COOLDOWN_MS = 1800;
@@ -1986,8 +2021,6 @@
     }
 
     // ==================== CÓDIGOS APRENDIDOS ====================
-    const mapaCodigos = new Map();   // código lido → COD interno
-    let escolhendoProduto = false;
 
     async function carregarCodigos() {
         try {
@@ -2089,11 +2122,15 @@
         const rec = vinculacaoFila.find(r => r.id === id);
         if (!rec) return;
         rec.validade = valor;
+        // Se ja estava sincronizado, volta para pendente para reenviar a correcao
+        if (rec.status === 'sincronizado') rec.status = 'pendente';
         await db.put(rec);
+        renderizarVinculacao();
         reconstruirMapaVinculacoes();
     }
 
     async function removerVinculo(id) {
+        if (!confirm('Remover apenas deste aparelho?\nO registro ja enviado continua na planilha (abas Validade/Analise) ate ser apagado la.')) return;
         await db.del(id);
         vinculacaoFila = vinculacaoFila.filter(r => r.id !== id);
         renderizarVinculacao();
@@ -2102,9 +2139,6 @@
     window.atualizarValidadeVinculo = atualizarValidadeVinculo;
 
     // ==================== ABA LOCAIS ====================
-    let listaLocais = [];
-    let localEmEdicao = null;
-    let mapaLocalPorCodigo = new Map();
 
     async function carregarLocaisDaSheet() {
         try {
@@ -2521,6 +2555,8 @@
         ]))
         .then(() => {
             document.getElementById('statusAnalise').style.display = 'none';
+            // Garante chaves SKU->COD resolvidas apos REFERENCIA/Codigos carregarem
+            reconstruirMapaVinculacoes();
             sincronizarCodigos();
             renderizarEstoque();
             aplicarFiltroAnalise();
